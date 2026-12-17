@@ -16,11 +16,7 @@ struct AIUsageWidgetApp: App {
         MenuBarExtra {
             WidgetView(store: store, style: .menu)
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "gauge.medium")
-                Text(store.compactTitle)
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
-            }
+            StatusBarLabel(store: store)
         }
         .menuBarExtraStyle(.window)
     }

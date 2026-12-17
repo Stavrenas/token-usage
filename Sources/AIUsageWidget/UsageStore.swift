@@ -11,12 +11,15 @@ final class UsageStore: ObservableObject {
     @Published var keepOnTop = true
     @Published var openAtLogin = false
     @Published var loginItemMessage: String?
+    @Published var isCursorLoggingIn = false
+    @Published var cursorLoginMessage: String?
 
     var onChange: (() -> Void)?
     let showsLoginItem: Bool
 
     private var refreshTask: Task<Void, Never>?
     private var refreshAgain = false
+    private var refreshWaiters: [CheckedContinuation<Void, Never>] = []
     private var timer: DispatchSourceTimer?
     private let cacheURL: URL
 
@@ -51,11 +54,31 @@ final class UsageStore: ObservableObject {
         }
         refreshTask = Task { [weak self] in
             await self?.performRefresh()
-            self?.refreshTask = nil
-            if self?.refreshAgain == true {
-                self?.refreshAgain = false
-                self?.refresh()
+            self?.finishRefresh()
+        }
+    }
+
+    func loginToCursor() {
+        guard !isCursorLoggingIn else { return }
+        isCursorLoggingIn = true
+        cursorLoginMessage = "Renewing the Cursor session…"
+        Task {
+            let outcome = await Task.detached {
+                await CursorAuth.login { message in
+                    Task { @MainActor in
+                        UsageStore.shared.cursorLoginMessage = message
+                    }
+                }
+            }.value
+            switch outcome {
+            case .signedIn:
+                cursorLoginMessage = "Signed in. Checking usage…"
+                await refreshAndWait()
+                cursorLoginMessage = nil
+            case .failed(let message):
+                cursorLoginMessage = message
             }
+            isCursorLoggingIn = false
         }
     }
 
@@ -80,23 +103,12 @@ final class UsageStore: ObservableObject {
                 try SMAppService.mainApp.unregister()
             }
             loginItemMessage = SMAppService.mainApp.status == .requiresApproval
-                ? "Approve AI Usage in System Settings → General → Login Items."
+                ? "Approve Token Usage in System Settings → General → Login Items."
                 : nil
         } catch {
             loginItemMessage = "Couldn't change the login item."
         }
         openAtLogin = SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval
-    }
-
-    var compactTitle: String {
-        guard let snapshot else { return "Usage" }
-        func number(_ id: String) -> String {
-            guard let provider = snapshot.providers.first(where: { $0.id == id }) else { return "–" }
-            let used = provider.groups.flatMap(\.limits).compactMap(\.usedFraction)
-            guard let peak = used.max() else { return "–" }
-            return "\(Int((peak * 100).rounded()))"
-        }
-        return "R\(number("cursor")) G\(number("gemini")) C\(number("claude"))"
     }
 
     func updatedText(now: Date) -> String {
@@ -114,6 +126,29 @@ final class UsageStore: ObservableObject {
         saveCache()
         isRefreshing = false
         onChange?()
+    }
+
+    private func finishRefresh() {
+        refreshTask = nil
+        if refreshAgain {
+            refreshAgain = false
+            refresh()
+            return
+        }
+        let waiters = refreshWaiters
+        refreshWaiters.removeAll()
+        waiters.forEach { $0.resume() }
+    }
+
+    private func refreshAndWait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            refreshWaiters.append(continuation)
+            if refreshTask != nil {
+                refreshAgain = true
+            } else {
+                refresh()
+            }
+        }
     }
 
     private func merge(new: ProviderReading, previous: ProviderReading?) -> ProviderReading {

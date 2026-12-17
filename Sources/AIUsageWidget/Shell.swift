@@ -13,7 +13,8 @@ enum Shell {
         arguments: [String],
         timeout: TimeInterval,
         environment: [String: String] = [:],
-        currentDirectory: URL? = nil
+        currentDirectory: URL? = nil,
+        stdin: Data? = nil
     ) async -> Result {
         await withCheckedContinuation { continuation in
             let process = Process()
@@ -32,9 +33,10 @@ enum Shell {
 
             let outPipe = Pipe()
             let errPipe = Pipe()
+            let inPipe = Pipe()
             process.standardOutput = outPipe
             process.standardError = errPipe
-            process.standardInput = FileHandle.nullDevice
+            process.standardInput = stdin == nil ? FileHandle.nullDevice : inPipe
 
             do {
                 try process.run()
@@ -42,6 +44,28 @@ enum Shell {
                 let message = Data(error.localizedDescription.utf8)
                 continuation.resume(returning: Result(code: 127, stdout: Data(), stderr: message))
                 return
+            }
+
+            if let stdin {
+                let writer = inPipe.fileHandleForWriting
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let previous = signal(SIGPIPE, SIG_IGN)
+                    defer { signal(SIGPIPE, previous) }
+                    let fd = writer.fileDescriptor
+                    stdin.withUnsafeBytes { raw in
+                        guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+                        var offset = 0
+                        while offset < raw.count {
+                            let wrote = Darwin.write(fd, base + offset, raw.count - offset)
+                            if wrote < 0 {
+                                if errno == EINTR { continue }
+                                break
+                            }
+                            offset += wrote
+                        }
+                    }
+                    try? writer.close()
+                }
             }
 
             let deadline = DispatchTime.now() + timeout

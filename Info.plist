@@ -13,9 +13,9 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>AI Usage</string>
+	<string>Token Usage</string>
 	<key>CFBundleDisplayName</key>
-	<string>AI Usage</string>
+	<string>Token Usage</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

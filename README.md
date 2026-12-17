@@ -8,7 +8,7 @@ Menu-bar and desktop widget for Cursor, Gemini, and Claude usage limits on macOS
 | Gemini | 5-hour and weekly quotas from the Antigravity CLI (`agy`), including the Claude & GPT model pool. |
 | Claude | 5-hour and weekly quotas from the Claude Code sign-in. |
 
-The menu-bar icon shows the highest percent in use for each service, as `R… G… C…`.
+The menu bar reads **Token Usage:** followed by each provider’s icon and a color dot. Green is under 75%, yellow is under 99%, and red is 100%. The same colors are used on the bars.
 
 ## Requirements
 
@@ -71,7 +71,7 @@ Cursor’s sign-in is read from your own `~/Library/Application Support/Cursor` 
 - **Behind windows** lets normal windows cover the panel. **Above windows** keeps it on top.
 - **Quit** exits the app.
 
-Open Cursor once if its card says the session expired, then press **Refresh**. Claude Code and `agy` need to be signed in the same way.
+If the Cursor card says the session expired, press **Log in**. Token Usage tries to renew the saved Cursor sign-in, and otherwise opens Cursor’s sign-in page in your browser. Claude Code and `agy` are signed in on their own.
 
 ## Check from the terminal
 

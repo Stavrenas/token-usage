@@ -1,6 +1,6 @@
 import Foundation
 
-private enum HTTP {
+enum HTTP {
     static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
@@ -73,12 +73,17 @@ enum UsageFetcher {
 
 enum CursorProvider {
     static func fetch() async -> ProviderReading {
-        guard let token = await accessToken() else {
-            return .failed(id: "cursor", name: "Cursor", message: "Cursor is not signed in on this Mac.")
+        switch await CursorAuth.credential() {
+        case .missing:
+            return .failed(id: "cursor", name: "Cursor", message: "Cursor is not signed in.")
+        case .expired:
+            return .failed(id: "cursor", name: "Cursor", message: "Cursor session expired.")
+        case .usable(let token):
+            return await fetch(token: token)
         }
-        if let expiry = jwtExpiry(token), expiry.timeIntervalSinceNow < 60 {
-            return .failed(id: "cursor", name: "Cursor", message: "Cursor session expired. Open Cursor, then refresh.")
-        }
+    }
+
+    private static func fetch(token: String) async -> ProviderReading {
 
         async let usage = post(path: "/aiserver.v1.DashboardService/GetCurrentPeriodUsage", token: token)
         async let plan = post(path: "/aiserver.v1.DashboardService/GetPlanInfo", token: token)
@@ -99,7 +104,7 @@ enum CursorProvider {
 
         let status = usageResult.statusCode
         if status == 401 || status == 403 {
-            return .failed(id: "cursor", name: "Cursor", message: "Cursor session expired. Open Cursor, then refresh.")
+            return .failed(id: "cursor", name: "Cursor", message: "Cursor session expired.")
         }
         if status == 429 {
             return .failed(id: "cursor", name: "Cursor", message: "Cursor rate limited the check. It will retry in 5 minutes.")
@@ -239,33 +244,6 @@ enum CursorProvider {
             }
         }
         return nil
-    }
-
-    private static func accessToken() async -> String? {
-        let database = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Cursor/User/globalStorage/state.vscdb")
-        guard FileManager.default.fileExists(atPath: database.path) else { return nil }
-        let uri = database.absoluteString + "?mode=ro"
-        let query = "SELECT value FROM ItemTable WHERE key='cursorAuth/accessToken' LIMIT 1;"
-        var result = await Shell.run(
-            executable: URL(fileURLWithPath: "/usr/bin/sqlite3"),
-            arguments: ["-cmd", "PRAGMA query_only=ON;", database.path, query],
-            timeout: 20
-        )
-        if result.code != 0 || result.stdout.isEmpty {
-            result = await Shell.run(
-                executable: URL(fileURLWithPath: "/usr/bin/sqlite3"),
-                arguments: [uri, query],
-                timeout: 20
-            )
-        }
-        guard result.code == 0 else { return nil }
-        var token = String(data: result.stdout, encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if token.hasPrefix("\""), token.hasSuffix("\""), token.count >= 2 {
-            token = String(token.dropFirst().dropLast())
-        }
-        return token.isEmpty ? nil : token
     }
 
     private static func post(path: String, token: String) async -> CursorCall {
@@ -624,7 +602,7 @@ private func jwtPayload(_ token: String) -> [String: Any]? {
     return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
 }
 
-private func jwtExpiry(_ token: String) -> Date? {
+func jwtExpiry(_ token: String) -> Date? {
     guard let payload = jwtPayload(token) else { return nil }
     return JSONValue.date(payload["exp"])
 }
